@@ -104,6 +104,7 @@ function renderCalc(){
 function resultHtml(p, kg){
   if(kg <= 0) return '<div class="sub">Körpergewicht eintragen.</div>';
   let h = '', mixLo = 0, mixHi = 0, mixN = 0;
+  const mixMissing = [];
   p.drugs.forEach(d => {
     const r = calc(d, kg);
     h += '<div class="drug"><div><span class="dn">' + esc(d.name) + '</span><span class="rt">' + esc(d.route) + '</span></div>';
@@ -112,9 +113,15 @@ function resultHtml(p, kg){
     } else h += '<div class="warn">Konzentration fehlt (Einstellungen)</div>';
     h += '<div class="sub">' + range(r.mgLo, r.mgHi, fMg) + ' mg &nbsp;·&nbsp; ' + range(d.lo, d.hi, fKg) + ' mg/kg' +
       (d.conc > 0 ? ' &nbsp;·&nbsp; ' + de(d.conc, 3) + ' mg/ml' : '') + '</div></div>';
-    if(d.mix && isFinite(r.mlLo)){ mixLo += r.mlLo; mixHi += r.mlHi; mixN++; }
+    if(d.mix){
+      mixN++;
+      if(isFinite(r.mlLo)){ mixLo += r.mlLo; mixHi += r.mlHi; } else mixMissing.push(d.name);
+    }
   });
-  if(mixN > 1) h += '<div class="mix">Mischspritze gesamt: ' + range(mixLo, mixHi, fMl) + ' ml</div>';
+  // Eine unvollständige Summe wäre zu niedrig, deshalb dann nur warnen.
+  if(mixN > 1) h += mixMissing.length
+    ? '<div class="mix warn">Mischspritze: keine Gesamtmenge, Konzentration fehlt bei ' + esc(mixMissing.join(', ')) + '.</div>'
+    : '<div class="mix">Mischspritze gesamt: ' + range(mixLo, mixHi, fMl) + ' ml</div>';
   if(kg > 1500) h += '<div class="warn">Gewicht ungewöhnlich hoch, bitte prüfen.</div>';
   return h;
 }
