@@ -70,9 +70,11 @@ const DEFAULTS = [
 const clone = o => JSON.parse(JSON.stringify(o));
 const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; };
 const de = (n, d) => n.toLocaleString('de-DE', {maximumFractionDigits: d});
-const fMl = n => de(n, n >= 10 ? 1 : 2);
-const fMg = n => de(n, n >= 100 ? 0 : n >= 10 ? 1 : 2);
-const fKg = n => de(n, 3);
+// Unter 1 bis zu drei gültige Stellen, sonst würde z. B. aus 0,005 ml die Anzeige 0,01 ml.
+const fein = (n, d) => n < 1 ? n.toLocaleString('de-DE', {maximumSignificantDigits: 3}) : de(n, d);
+const fMl = n => fein(n, n >= 10 ? 1 : 2);
+const fMg = n => fein(n, n >= 100 ? 0 : n >= 10 ? 1 : 2);
+const fKg = n => fein(n, 3);
 
 let S = {protos: clone(DEFAULTS), sel: DEFAULTS[0].id, weight: '', view: 'calc'};
 function load(){ try{ const j = JSON.parse(localStorage.getItem(KEY)); if(j && Array.isArray(j.protos) && j.protos.length) S = Object.assign(S, j, {view:'calc'}); }catch(e){} }
