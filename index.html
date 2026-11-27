@@ -45,14 +45,21 @@ select,.in{width:100%;padding:10px;border:1px solid var(--bd);border-radius:10px
 .chk input{width:20px;height:20px}
 textarea{width:100%;min-height:120px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);padding:8px;font:12px monospace}
 .hide{display:none}
+.full{width:100%;margin-top:8px}
 </style>
 </head>
 <body>
-<header><h1 id="ttl">Dosierung</h1><button class="ic" id="gear" aria-label="Einstellungen">⚙︎</button></header>
+<header><h1 id="ttl">Dosierung</h1><div><button class="ic" id="upd" aria-label="Aktualisieren">↻</button><button class="ic" id="gear" aria-label="Einstellungen">⚙︎</button></div></header>
 <main id="app"></main>
 <script>
 'use strict';
 const KEY = 'dosierung.v1';
+const VERSION = 5; // zusammen mit der Cache-Version in sw.js hochzählen
+// Gemeinsamer Stand für alle Geräte: protokolle.json im Repository
+const DATA = 'protokolle.json';
+const API = 'https://api.github.com/repos/frankofino/narkose-dosierung/contents/protokolle.json';
+const AUTOR = {name:'frankofino', email:'315921572+frankofino@users.noreply.github.com'};
+const TKEY = 'dosierung.token'; // Zugangsschlüssel, nie Teil der Sicherung
 const DEFAULTS = [
   {id:'rind-dom-ket', name:'Rind: Domosedan + Ketamin', drugs:[
     {name:'Domosedan (Detomidin)', route:'i.m.', lo:0.02, hi:0.03, conc:10, mix:true},
@@ -78,7 +85,7 @@ const fKg = n => fein(n, 3);
 
 let S = {protos: clone(DEFAULTS), sel: DEFAULTS[0].id, weight: '', view: 'calc'};
 function load(){ try{ const j = JSON.parse(localStorage.getItem(KEY)); if(j && Array.isArray(j.protos) && j.protos.length) S = Object.assign(S, j, {view:'calc'}); }catch(e){} }
-function save(){ try{ localStorage.setItem(KEY, JSON.stringify({protos:S.protos, sel:S.sel, weight:S.weight})); }catch(e){} }
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify({protos:S.protos, sel:S.sel, weight:S.weight, base:S.base, baseJson:S.baseJson, info:S.info})); }catch(e){} }
 
 // Rechenkern
 function calc(drug, kg){
@@ -90,18 +97,27 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const range = (a, b, f) => Math.abs(a - b) < 1e-9 ? f(a) : f(a) + ' bis ' + f(b);
 const $ = id => document.getElementById(id);
 
+const current = () => S.protos.find(x => x.id === S.sel) || S.protos[0];
+const optionsHtml = () => S.protos.map(x => '<option value="' + esc(x.id) + '"' + (x.id === current().id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('');
 function renderCalc(){
-  const p = S.protos.find(x => x.id === S.sel) || S.protos[0];
-  const kg = num(S.weight);
-  let h = '<div class="card"><label for="w">Körpergewicht</label><div class="wt"><input id="w" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(S.weight) + '"><span>kg</span></div></div>';
-  h += '<div class="card"><label for="sel">Protokoll</label><select id="sel">' +
-    S.protos.map(x => '<option value="' + esc(x.id) + '"' + (x.id === p.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></div>';
-  h += '<div class="card" id="res">' + resultHtml(p, kg) + '</div>';
+  let h = '<div id="stat">' + statusHtml() + '</div>';
+  h += '<div class="card"><label for="w">Körpergewicht</label><div class="wt"><input id="w" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(S.weight) + '"><span>kg</span></div></div>';
+  h += '<div class="card"><label for="sel">Protokoll</label><select id="sel">' + optionsHtml() + '</select></div>';
+  h += '<div class="card" id="res">' + resultHtml(current(), num(S.weight)) + '</div>';
   h += '<p class="fine">Die hinterlegten Werte sind Vorschläge zum Abgleich, keine Zulassungsangaben. Dosis, Wartezeiten und Zulassung (Kaskade) immer selbst prüfen.</p>';
+  h += '<p class="fine" id="ver">' + versionText() + '</p>';
   $('app').innerHTML = h;
   $('ttl').textContent = 'Dosierung';
-  $('w').addEventListener('input', e => { S.weight = e.target.value; save(); $('res').innerHTML = resultHtml(p, num(S.weight)); });
+  $('w').addEventListener('input', e => { S.weight = e.target.value; save(); $('res').innerHTML = resultHtml(current(), num(S.weight)); });
   $('sel').addEventListener('change', e => { S.sel = e.target.value; save(); renderCalc(); });
+}
+// Frischt die Hauptansicht auf, ohne das Gewichtsfeld neu aufzubauen
+function refresh(){
+  if(S.view !== 'calc' || !$('res')) return;
+  $('stat').innerHTML = statusHtml();
+  $('sel').innerHTML = optionsHtml();
+  $('res').innerHTML = resultHtml(current(), num(S.weight));
+  $('ver').textContent = versionText();
 }
 function resultHtml(p, kg){
   if(kg <= 0) return '<div class="sub">Körpergewicht eintragen.</div>';
@@ -128,10 +144,144 @@ function resultHtml(p, kg){
   return h;
 }
 
+// Abgleich zwischen Geräten
+// Prüft Protokolle aus dem Netz oder einer Sicherung; wirft bei allem Unerwarteten
+function clean(list){
+  const txt = v => { if(typeof v !== 'string') throw new Error('Text fehlt'); return v; };
+  const zahl = v => { if(typeof v !== 'number' || !isFinite(v) || v < 0) throw new Error('Zahl ungültig'); return v; };
+  if(!Array.isArray(list) || !list.length) throw new Error('Keine Protokolle');
+  return list.map(p => ({id:txt(p.id), name:txt(p.name), drugs:p.drugs.map(d =>
+    ({name:txt(d.name), route:txt(d.route), lo:zahl(d.lo), hi:zahl(d.hi), conc:zahl(d.conc), mix:d.mix === true}))}));
+}
+function parseRemote(j){
+  const t = Date.parse(j && j.stand); if(!isFinite(t)) throw new Error('Stand fehlt');
+  return {stand:new Date(t).toISOString(), protos:clean(j.protos)};
+}
+const sig = p => { try{ return JSON.stringify(clean(p)); }catch(e){ return JSON.stringify(p); } };
+const dirty = () => sig(S.protos) !== (S.baseJson || sig(DEFAULTS));
+const datum = iso => new Date(iso).toLocaleString('de-DE', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
+const getToken = () => { try{ return localStorage.getItem(TKEY) || ''; }catch(e){ return ''; } };
+let checked = 'wird geprüft …', notice = '', newer = '', publishing = false, queue = Promise.resolve();
+
+function statusHtml(){
+  let h = '';
+  // Geänderte Werte bleiben angezeigt, bis sie bestätigt sind, auch über einen Neustart hinweg
+  if(S.info) h += '<div class="card" role="status"><div class="warn">' + esc(S.info) + '</div><button class="btn sec full" data-act="ok">Verstanden</button></div>';
+  if(notice) h += '<div class="mix" role="status">' + esc(notice) + '</div>';
+  if(newer) h += '<div class="card"><div class="warn">Dieses Gerät ist nicht aktuell: neuer Stand vom ' + esc(datum(newer)) + ' online.</div><button class="btn full" data-act="sync">Aktualisieren</button></div>';
+  if(dirty()) h += '<div class="card"><div class="warn">Protokolle nur auf diesem Gerät geändert, nicht veröffentlicht.</div>' +
+    (getToken() ? '<button class="btn full" data-act="pub">Für alle veröffentlichen</button>' : '') + '</div>';
+  return h;
+}
+const versionText = () => 'Protokolle: ' + (S.base ? 'Stand ' + datum(S.base) : 'Startwerte oder eigene') + ' · ' + checked + ' · App-Version ' + VERSION;
+
+function fetchT(url, opt){
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+  return fetch(url, Object.assign({cache:'no-store', signal:c.signal}, opt)).finally(() => clearTimeout(t));
+}
+function adopt(remote){
+  S.protos = clone(remote.protos); S.base = remote.stand; S.baseJson = sig(remote.protos);
+  if(!S.protos.some(x => x.id === S.sel)) S.sel = S.protos[0].id;
+  newer = ''; save();
+}
+function applyRemote(remote, manual){
+  if(S.view !== 'calc') return '';
+  if(S.base && remote.stand < S.base){ newer = ''; return manual ? 'Dieses Gerät ist aktuell.' : ''; }
+  if(sig(remote.protos) === sig(S.protos)){ adopt(remote); return manual ? 'Alles aktuell.' : ''; }
+  if(dirty()){
+    const istNeu = !S.base || remote.stand > S.base;
+    if(!manual || !confirm('Dieses Gerät hat eigene, nicht veröffentlichte Änderungen. Verwerfen und den veröffentlichten Stand vom ' + datum(remote.stand) + ' laden?')){
+      newer = istNeu ? remote.stand : '';
+      return manual ? 'Eigene Änderungen behalten.' : '';
+    }
+  }
+  S.info = 'Protokolle aktualisiert, Stand ' + datum(remote.stand) + '. Bitte Werte prüfen.';
+  notice = ''; adopt(remote);
+  return '';
+}
+async function doPull(manual){
+  if(manual){ checked = 'wird geprüft …'; notice = ''; refresh(); }
+  let msg = '', r = null, j = null;
+  try{
+    r = await fetchT(DATA + '?t=' + Date.now());
+    if(r.status !== 404){ if(!r.ok) throw 0; j = await r.text(); }
+  }catch(e){
+    checked = 'nicht online geprüft';
+    if(manual) notice = 'Keine Verbindung. Es gilt der gespeicherte Stand.';
+    return refresh();
+  }
+  const uhr = new Date().toLocaleTimeString('de-DE', {hour:'2-digit', minute:'2-digit'});
+  if(r.status === 404){ checked = 'noch nichts veröffentlicht'; if(manual) msg = 'Es ist noch nichts veröffentlicht.'; }
+  else {
+    try{ msg = applyRemote(parseRemote(JSON.parse(j)), manual); checked = 'online geprüft ' + uhr; }
+    catch(e){ checked = 'Online-Stand fehlerhaft'; msg = 'Der veröffentlichte Stand ist fehlerhaft und wurde nicht übernommen.'; }
+  }
+  if(msg) notice = msg; else if(newer) notice = '';
+  refresh();
+}
+function pull(manual){ queue = queue.then(() => doPull(manual)).catch(() => {}); return queue; }
+function updateAll(){
+  if(S.view !== 'calc') toCalc();
+  return pull(true).then(checkApp);
+}
+
+const b64 = s => { let x = ''; new TextEncoder().encode(s).forEach(c => x += String.fromCharCode(c)); return btoa(x); };
+const unb64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
+const GH_FEHLER = {401:'Zugangsschlüssel ungültig oder abgelaufen.', 403:'Keine Schreibrechte oder Zugriffslimit erreicht.',
+  404:'Der Schlüssel darf in dieses Repository nicht schreiben.', 409:'Gleichzeitig geändert. Bitte noch einmal veröffentlichen.', 422:'Gleichzeitig geändert. Bitte noch einmal veröffentlichen.'};
+async function publish(){
+  if(publishing) return;
+  const token = getToken();
+  if(!token){ alert('Bitte zuerst in den Einstellungen den Zugangsschlüssel eintragen.'); return; }
+  let protos;
+  try{ protos = clean(S.protos); }catch(e){ alert('Protokolle unvollständig, nichts veröffentlicht.'); return; }
+  const alle = protos.flatMap(p => p.drugs.map(d => ({d, wo:p.name + ': ' + d.name})));
+  const falsch = alle.filter(x => x.d.lo > x.d.hi);
+  if(falsch.length){ alert('Nichts veröffentlicht. „Von“ ist größer als „bis“ bei:\n' + falsch.map(x => x.wo).join('\n')); return; }
+  const leer = alle.filter(x => !x.d.conc || !x.d.hi);
+  publishing = true;
+  try{
+    const headers = {Accept:'application/vnd.github+json', Authorization:'Bearer ' + token};
+    const g = await fetchT(API + '?ref=main&t=' + Date.now(), {headers});
+    let sha, remote = null;
+    if(g.ok){
+      const f = await g.json(); sha = f.sha;
+      try{ remote = parseRemote(JSON.parse(unb64(f.content))); }catch(e){}
+    } else if(g.status !== 404) throw g.status;
+    if(remote && sig(remote.protos) === sig(protos)){
+      adopt(remote); alert('Online liegt bereits genau dieser Stand.');
+    } else {
+      let frage = remote && (!S.base || remote.stand > S.base)
+        ? 'Achtung: Online liegt ein Stand vom ' + datum(remote.stand) + ', den dieses Gerät nicht übernommen hat. Trotzdem überschreiben?'
+        : 'Diese Protokolle für alle Geräte veröffentlichen?';
+      if(leer.length) frage += '\n\nDosis oder Konzentration fehlt bei:\n' + leer.map(x => x.wo).join('\n');
+      if(!confirm(frage)) return;
+      const stand = new Date(Math.max(Date.now(), remote ? Date.parse(remote.stand) + 1 : 0)).toISOString();
+      const put = await fetchT(API, {method:'PUT', headers, body:JSON.stringify({
+        message:'Protokolle aktualisiert', branch:'main', sha, author:AUTOR, committer:AUTOR,
+        content:b64(JSON.stringify({stand, protos}, null, 1))})});
+      if(!put.ok) throw put.status;
+      S.base = stand; S.baseJson = sig(protos); newer = ''; notice = ''; S.info = ''; save();
+      alert('Veröffentlicht. Andere Geräte können den Stand in etwa 1 bis 2 Minuten abrufen.');
+    }
+    show();
+  }catch(e){
+    alert('Nicht veröffentlicht. ' + (typeof e === 'number' ? GH_FEHLER[e] || 'GitHub meldet Fehler ' + e + '.' : 'Keine Verbindung zu GitHub.'));
+  }finally{ publishing = false; }
+}
+function publishCard(){
+  let h = '<div class="card"><label>Für alle Geräte veröffentlichen</label><p class="sub">Lädt die Protokolle dieses Geräts ins öffentliche Repository. Andere Geräte übernehmen sie beim Öffnen mit Netz oder über ↻.</p>';
+  if(getToken()) h += '<button class="btn full" data-act="pub">Für alle veröffentlichen</button><button class="btn del full" data-act="tokdel">Schlüssel von diesem Gerät entfernen</button>';
+  else h += '<input class="in" id="tok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="GitHub-Zugangsschlüssel"><button class="btn sec full" data-act="toksave">Schlüssel speichern</button>' +
+    '<p class="fine">Nur auf Geräten eintragen, auf denen du Protokolle änderst. Schlüssel bei GitHub: Fine-grained token, nur Repository narkose-dosierung, Berechtigung „Contents: Read and write“.</p>';
+  return h + '</div>';
+}
+
 // Einstellungen
 function renderSettings(){
   $('ttl').textContent = 'Einstellungen';
-  let h = '<p class="sub">Dosis in mg pro kg (untere und obere Grenze), Konzentration in mg pro ml. Änderungen werden sofort gespeichert.</p>';
+  let h = '<p class="sub">Dosis in mg pro kg (untere und obere Grenze), Konzentration in mg pro ml. Änderungen werden sofort auf diesem Gerät gespeichert.</p>';
+  h += publishCard();
   S.protos.forEach((p, i) => {
     h += '<div class="card"><label>Protokoll</label><input class="in" data-p="' + i + '" data-f="pname" value="' + esc(p.name) + '">';
     p.drugs.forEach((d, j) => {
@@ -163,10 +313,31 @@ function onChange(e){
   }
   save(); $('bk').value = JSON.stringify(S.protos);
 }
+// Offene Eingabe übernehmen, bevor ein Knopf wirkt
+function commit(){ const el = document.activeElement; if(el && el.dataset && el.dataset.f) el.blur(); }
+function toCalc(){
+  S.view = 'calc'; if(!S.protos.some(x => x.id === S.sel)) S.sel = S.protos[0] ? S.protos[0].id : ''; save();
+  if(reloadPending) return location.reload();
+  show(); pull(false);
+}
 function onClick(e){
   const b = e.target.closest('[data-act]'); if(!b) return;
+  commit();
   const a = b.dataset.act, i = +b.dataset.p, j = +b.dataset.d;
-  if(a === 'back'){ S.view = 'calc'; if(!S.protos.some(x => x.id === S.sel)) S.sel = S.protos[0] ? S.protos[0].id : ''; save(); return show(); }
+  if(a === 'back') return toCalc();
+  if(a === 'sync') return updateAll();
+  if(a === 'ok'){ S.info = ''; save(); return refresh(); }
+  if(a === 'pub') return publish();
+  if(a === 'toksave'){
+    const v = $('tok').value.trim(); if(!v) return;
+    try{ localStorage.setItem(TKEY, v); }catch(_){ alert('Schlüssel konnte nicht gespeichert werden.'); return; }
+    return renderSettings();
+  }
+  if(a === 'tokdel'){
+    if(!confirm('Zugangsschlüssel von diesem Gerät entfernen?')) return;
+    try{ localStorage.removeItem(TKEY); }catch(_){}
+    return renderSettings();
+  }
   if(a === 'addd'){ S.protos[i].drugs.push({name:'Neuer Wirkstoff', route:'i.m.', lo:0, hi:0, conc:0, mix:false}); }
   else if(a === 'deld'){ if(!confirm('Wirkstoff löschen?')) return; S.protos[i].drugs.splice(j, 1); }
   else if(a === 'delp'){ if(S.protos.length < 2){ alert('Mindestens ein Protokoll muss bleiben.'); return; } if(!confirm('Protokoll löschen?')) return; S.protos.splice(i, 1); }
@@ -178,17 +349,32 @@ function onClick(e){
       const j = JSON.parse($('bk').value);
       if(!Array.isArray(j) || !j.length) throw 0;
       j.forEach(p => { if(!p.id) p.id = 'p' + Math.random().toString(36).slice(2); if(!Array.isArray(p.drugs)) p.drugs = []; });
-      S.protos = j; S.sel = j[0].id;
+      S.protos = clean(j); S.sel = S.protos[0].id;
     }catch(_){ alert('Sicherung nicht lesbar.'); return; }
   }
   save(); renderSettings();
 }
 function show(){ S.view === 'set' ? renderSettings() : renderCalc(); }
-$('gear').addEventListener('click', () => { S.view = S.view === 'set' ? 'calc' : 'set'; show(); });
+$('gear').addEventListener('click', () => { commit(); if(S.view === 'set') return toCalc(); S.view = 'set'; notice = ''; show(); });
+$('upd').addEventListener('click', () => { commit(); updateAll(); });
 $('app').addEventListener('change', onChange);
 $('app').addEventListener('click', onClick);
 load(); show();
-if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(() => {}); }
+
+// App-Version aktualisieren: neue Dateien laden und einmal neu starten
+let reg = null, reloadPending = false;
+if('serviceWorker' in navigator){
+  let had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if(!had){ had = true; return; }
+    if(S.view === 'calc') location.reload(); else reloadPending = true;
+  });
+  navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(r => { reg = r; }).catch(() => {});
+}
+const checkApp = () => { if(reg) reg.update().catch(() => {}); };
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible'){ checkApp(); pull(false); } });
+window.addEventListener('online', () => { checkApp(); pull(false); });
+pull(false);
 </script>
 </body>
 </html>
