@@ -1,0 +1,95 @@
+{
+ "stand": "2026-11-27T15:17:03.596Z",
+ "protos": [
+  {
+   "id": "rind-dom-ket",
+   "name": "Rind: Domosedan + Ketamin",
+   "drugs": [
+    {
+     "name": "Domosedan (Detomidin)",
+     "route": "i.m.",
+     "lo": 0.02,
+     "hi": 0.03,
+     "conc": 10,
+     "mix": true
+    },
+    {
+     "name": "Ketamin 10 %",
+     "route": "i.m.",
+     "lo": 1,
+     "hi": 2,
+     "conc": 100,
+     "mix": true
+    },
+    {
+     "name": "Ketamin nachlegen",
+     "route": "i.v.",
+     "lo": 0.5,
+     "hi": 1,
+     "conc": 100,
+     "mix": false
+    }
+   ]
+  },
+  {
+   "id": "rind-xyl-ket",
+   "name": "Rind: Xylazin + Ketamin",
+   "drugs": [
+    {
+     "name": "Xylazin 2 %",
+     "route": "i.m.",
+     "lo": 0.1,
+     "hi": 0.2,
+     "conc": 20,
+     "mix": true
+    },
+    {
+     "name": "Ketamin 10 %",
+     "route": "i.m.",
+     "lo": 2,
+     "hi": 3,
+     "conc": 100,
+     "mix": true
+    },
+    {
+     "name": "Ketamin nachlegen",
+     "route": "i.v.",
+     "lo": 0.5,
+     "hi": 1,
+     "conc": 100,
+     "mix": false
+    }
+   ]
+  },
+  {
+   "id": "sz-xyl-ket",
+   "name": "Schaf/Ziege: Xylazin + Ketamin",
+   "drugs": [
+    {
+     "name": "Xylazin 2 %",
+     "route": "i.m.",
+     "lo": 0.1,
+     "hi": 0.5,
+     "conc": 20,
+     "mix": true
+    },
+    {
+     "name": "Ketamin 10 %",
+     "route": "i.m.",
+     "lo": 10,
+     "hi": 15,
+     "conc": 100,
+     "mix": true
+    },
+    {
+     "name": "Ketamin nachlegen",
+     "route": "i.v.",
+     "lo": 0.5,
+     "hi": 1,
+     "conc": 100,
+     "mix": false
+    }
+   ]
+  }
+ ]
+}
