@@ -58,7 +58,7 @@ textarea{width:100%;min-height:120px;border:1px solid var(--bd);border-radius:10
 <script>
 'use strict';
 const KEY = 'dosierung.v1';
-const VERSION = 6; // zusammen mit der Cache-Version in sw.js hochzählen
+const VERSION = 7; // zusammen mit der Cache-Version in sw.js hochzählen
 // Gemeinsamer Stand für alle Geräte: protokolle.json im Repository
 const DATA = 'protokolle.json';
 const API = 'https://api.github.com/repos/frankofino/narkose-dosierung/contents/protokolle.json';
@@ -290,7 +290,8 @@ function publishCard(){
 // Einstellungen
 function renderSettings(){
   $('ttl').textContent = 'Einstellungen';
-  let h = '<p class="sub">Dosis in mg pro kg (untere und obere Grenze), Konzentration in mg pro ml. Änderungen werden sofort auf diesem Gerät gespeichert.</p>';
+  let h = '<p class="sub">Dosis in mg pro kg (untere und obere Grenze), Konzentration in mg pro ml. Änderungen werden sofort auf diesem Gerät gespeichert.' +
+    (getToken() ? ' Nach „Fertig“ fragt die App, ob sie für alle Geräte veröffentlicht werden sollen.' : '') + '</p>';
   h += publishCard();
   S.protos.forEach((p, i) => {
     h += '<div class="card"><label>Protokoll</label><input class="in" data-p="' + i + '" data-f="pname" value="' + esc(p.name) + '">';
@@ -327,21 +328,31 @@ function onChange(e){
 function commit(){ const el = document.activeElement; if(el && el.dataset && el.dataset.f) el.blur(); }
 function toCalc(){
   S.view = 'calc'; if(!S.protos.some(x => x.id === S.sel)) S.sel = S.protos[0] ? S.protos[0].id : ''; save();
-  if(reloadPending) return location.reload();
+  if(reloadPending && !publishing) return location.reload();
   show(); pull(false);
+}
+let vorher = ''; // Stand der Protokolle beim Öffnen der Einstellungen
+function openSettings(){ vorher = sig(S.protos); S.view = 'set'; notice = ''; show(); }
+// Einstellungen schließen; bei Änderungen gleich nach dem Veröffentlichen fragen
+function fertig(){
+  if(!(getToken() && dirty() && sig(S.protos) !== vorher)) return toCalc();
+  const laeuft = publish(); // fragt selbst nach, bevor etwas hochgeladen wird
+  toCalc();
+  return laeuft.then(() => { if(reloadPending) location.reload(); });
 }
 function onClick(e){
   const b = e.target.closest('[data-act]'); if(!b) return;
   commit();
   const a = b.dataset.act, i = +b.dataset.p, j = +b.dataset.d;
-  if(a === 'back') return toCalc();
+  if(a === 'back') return fertig();
   if(a === 'sync') return updateAll();
-  if(a === 'setup'){ S.view = 'set'; notice = ''; show(); return scrollTo(0, 0); }
+  if(a === 'setup'){ openSettings(); return scrollTo(0, 0); }
   if(a === 'ok'){ S.info = ''; save(); return refresh(); }
   if(a === 'pub') return publish();
   if(a === 'toksave'){
     const v = $('tok').value.trim(); if(!v) return;
     try{ localStorage.setItem(TKEY, v); }catch(_){ alert('Schlüssel konnte nicht gespeichert werden.'); return; }
+    vorher = ''; // neu eingerichtet: nach „Fertig“ gleich fragen
     return renderSettings();
   }
   if(a === 'tokdel'){
@@ -365,7 +376,7 @@ function onClick(e){
   save(); renderSettings();
 }
 function show(){ S.view === 'set' ? renderSettings() : renderCalc(); }
-$('gear').addEventListener('click', () => { commit(); if(S.view === 'set') return toCalc(); S.view = 'set'; notice = ''; show(); });
+$('gear').addEventListener('click', () => { commit(); if(S.view === 'set') return fertig(); openSettings(); });
 $('upd').addEventListener('click', () => { commit(); updateAll(); });
 $('app').addEventListener('change', onChange);
 $('app').addEventListener('click', onClick);
@@ -377,7 +388,7 @@ if('serviceWorker' in navigator){
   let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if(!had){ had = true; return; }
-    if(S.view === 'calc') location.reload(); else reloadPending = true;
+    if(S.view === 'calc' && !publishing) location.reload(); else reloadPending = true;
   });
   navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(r => { reg = r; }).catch(() => {});
 }
